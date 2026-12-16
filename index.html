@@ -1225,6 +1225,16 @@ CFG.tokenInjected=typeof window.NR_AGENT_TOKEN==='string'&&!!window.NR_AGENT_TOK
 CFG.agentPort=(CFG.tokenInjected&&location.port)?parseInt(location.port,10):(parseInt(SETTINGS.agentPort,10)||9847);
 CFG.agentToken=CFG.tokenInjected?window.NR_AGENT_TOKEN:(SETTINGS.agentToken||'');
 const OLLAMA={ok:false,models:[]};
+/* ==== NeuralRoute free AI gateway (Cloudflare Worker in /cloudflare-worker) ====
+   Paste the Worker's address here after deploying it, e.g.
+   'https://neuralroute-gateway.yourname.workers.dev'. Empty = gateway off. */
+const NR_GATEWAY_URL='';
+const GATEWAY={ok:false,url:NR_GATEWAY_URL.replace(/\/$/,'')};
+async function discoverGateway(){
+if(!GATEWAY.url){GATEWAY.ok=false;return false}
+try{const r=await fetch(GATEWAY.url+'/health',{signal:AbortSignal.timeout(5000)});const j=await r.json();GATEWAY.ok=!!(r.ok&&j.ok&&j.ai)}
+catch(e){GATEWAY.ok=false}
+return GATEWAY.ok}
 const PROV_KEY={'OpenAI':'openai','Anthropic':'anthropic','Google':'google','DeepSeek':'deepseek','Mistral AI':'mistral','xAI':'xai','Cohere':'cohere','Perplexity':'perplexity','Alibaba':'alibaba','Meta':'together'};
 const API_ID={
 openai_gpt41:'gpt-4.1',openai_gpt4o:'gpt-4o',openai_gpt41_mini:'gpt-4.1-mini',openai_o1:'o1',openai_o3_mini:'o3-mini',
@@ -1259,7 +1269,7 @@ return{id:'ollama::'+m.name,p:'Ollama · On-Prem',n:base+(tag!=='latest'?':'+tag
 })}
 function availableModels(){
 const out={};
-for(const[id,m]of Object.entries(MODELS)){const pk=PROV_KEY[m.p];if(pk&&CFG.keys[pk])out[id]=m}
+for(const[id,m]of Object.entries(MODELS)){const pk=PROV_KEY[m.p];if(pk&&(CFG.keys[pk]||GATEWAY.ok))out[id]=m}
 for(const le of localEntries())out[le.id]=le;
 return out}
 async function discoverOllama(){
@@ -1370,7 +1380,8 @@ const parts=[];
 if(OLLAMA.ok)parts.push('Ollama ONLINE · '+OLLAMA.models.length+' local model(s)');
 else parts.push('Ollama UNREACHABLE at '+CFG.ollamaHost);
 parts.push(cloud+' cloud provider'+(cloud===1?'':'s')+' configured');
-if(OLLAMA.ok)dot.className='status-dot ok';
+if(GATEWAY.ok)parts.push('Free AI gateway ONLINE');
+if(OLLAMA.ok||GATEWAY.ok)dot.className='status-dot ok';
 else if(cloud>0)dot.className='status-dot ok';
 else dot.className='status-dot bad';
 txt.textContent=parts.join(' · ')+' — run "ollama serve" if local, paste keys to widen the fleet';
@@ -1778,6 +1789,7 @@ async function dispatch(r,q,append){
 const m=r.m;
 if(m.tag)return callOllama(m,q,append);
 const pk=PROV_KEY[m.p];
+if(!(pk&&CFG.keys[pk])&&GATEWAY.ok)return callGateway(r,q,append);
 if(pk==='openai')return callOpenAI(m,q,append);
 if(pk==='anthropic')return callAnthropic(m,q,append);
 if(pk==='google')return callGoogle(m,q,append);
@@ -1802,6 +1814,18 @@ if(j.error)throw new Error(j.error);
 const t=j.message&&j.message.content;if(t){full+=t;append(t)}
 if(j.done)return full}}
 return full}
+async function callGateway(r,q,append){
+const m=r.m;
+let res;
+try{res=await fetch(GATEWAY.url+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:chatMessages(q),routed:{id:r.id,name:m.n,provider:m.p,tier:m.t,caps:m.s}})})}
+catch(e){throw new Error('cannot reach the NeuralRoute gateway')}
+if(!res.ok){let msg='HTTP '+res.status;try{const j=await res.json();if(j.error)msg=j.error}catch(x){}throw new Error(msg)}
+let served=null;
+const full=await readSSE(res,j=>{if(j.meta){served=j.meta;return ''}return j.t||''},append);
+if(!full.trim())return full;
+const note='\n\n---\n*Answered by **'+(served?served.label:'a free model')+'** on '+(served?served.host:'the NeuralRoute gateway')+' (free) · routed as '+m.n+'*';
+append(note);
+return full+note}
 async function readSSE(res,pick,append){
 if(!res.ok){let b='';try{b=(await res.text()).slice(0,160)}catch(x){}throw new Error('HTTP '+res.status+' '+b)}
 let full='',buf='';const rd=res.body.getReader(),dec=new TextDecoder();
@@ -5650,6 +5674,9 @@ renderStudy();
 
 buildLangPopover();
 applyLang();
+
+discoverGateway().then(ok=>{
+if(ok)pushLog('ok','GATEWAY online · free AI answers for every visitor · '+Object.keys(availableModels()).length+' routable models')});
 
 discoverOllama().then(ok=>{
 if(ok)pushLog('ok','REGISTRY online · '+OLLAMA.models.length+' local chat model(s) routable · add cloud keys in Settings to widen the fleet');

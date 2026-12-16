@@ -1,0 +1,11 @@
+# Optional: deploy from the command line with `npx wrangler deploy`
+# (the Cloudflare dashboard steps in README.md need no tools).
+name = "neuralroute-gateway"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[ai]
+binding = "AI"
+
+[vars]
+ALLOWED_ORIGINS = "https://mohammadalblooshi1.github.io"
